@@ -1,7 +1,7 @@
 from codrone_edu.drone import *
 from collections import deque
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 import csv
 import boto3
 import os
@@ -11,7 +11,7 @@ import json
 import pyspark
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import from_json, col, avg, window
-from pyspark.sql.types import StructType, StructField, DoubleType, TimestampType
+from pyspark.sql.types import StructType, StructField, DoubleType
 import pandas as pd
 import glob
 import matplotlib.pyplot as plt
@@ -54,7 +54,7 @@ def kafkaStream():
     }
     producer.send("drone_telemetry", flush_data)
 
-    # Flush and closeo the producer
+    # Flush and close the producer
     producer.flush()
     producer.close()
 
