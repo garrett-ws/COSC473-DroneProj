@@ -191,4 +191,30 @@ plt.grid(True)
 plt.savefig(f"spark_output/{batch_id}/drone_avg_battery.png", dpi=300, bbox_inches="tight")
 plt.show()
 
+##############################
+#      AWS Data Upload       #
+##############################
+
+# Write the concatanated csv files to a single csv
+now = datetime.now()
+timestamp = now.strftime("%Y-%m-%d_%H%M%S") # Format the date to remove colons to avoid issues
+
+df.to_csv(f'spark_output/{batch_id}/drone_avg_data_{timestamp}', index=False)
+
+# Create list of files to upload (only the .csv and .png files)
+filepath = f'spark_output/{batch_id}/drone_avg_data_{timestamp}'
+filelist = [
+    os.path.join(filepath, f) 
+    for f in os.listdir(filepath) 
+    if f.endswith(('.csv', '.png'))
+]
+# Upload the concatanated csv files and graphs to AWS
+s3_client = boto3.client('s3')
+
+for localPath in filelist:
+    filename = os.path.basename(localPath)
+    awspath = f'drone_avg_data_{timestamp}/{filename}'
+    s3_client.upload_file(filename, os.environ["AWS_BUCKET"], awspath)
+    print(f"Uploaded {filename}")
+
 drone.disconnect()
