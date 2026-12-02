@@ -18,6 +18,11 @@ import matplotlib.pyplot as plt
 
 load_dotenv()
 
+now = datetime.now()
+timestamp = now.strftime("%Y-%m-%d_%H%M%S") # Format the date to remove colons to avoid issues in the filename
+
+batch_id = f'batch_{timestamp}' # Store each run in its own folder
+
 ##############################
 #       Kafka Producer       #
 ##############################
@@ -29,18 +34,25 @@ def kafkaStream():
         value_serializer=lambda v:json.dumps(v).encode('utf-8')
     )
 
-    # 1-minute flight at 2 Hz (~120 readings)
-    for i in range(120):
-        data = {
-            "timestamp": time.time(),
-            "height": drone.get_height(),
-            "roll": drone.get_angle_x(),
-            "pitch": drone.get_angle_y(),
-            "yaw": drone.get_angle_z(),
-            "battery": drone.get_battery()
-        }
-        producer.send("drone_telemetry", data)
-        time.sleep(0.5)
+    fields = ["timestamp", "height", "roll", "pitch", "yaw", "battery"]
+
+    with open(f"spark_output/{batch_id}/full_data.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+
+        # 1-minute flight at 2 Hz (~120 readings)
+        for i in range(120):
+            data = {
+                "timestamp": time.time(),
+                "height": drone.get_height(),
+                "roll": drone.get_angle_x(),
+                "pitch": drone.get_angle_y(),
+                "yaw": drone.get_angle_z(),
+                "battery": drone.get_battery()
+            }
+            producer.send("drone_telemetry", data)
+            writer.writerow(data)
+            time.sleep(0.5)
 
     # Push any remaining windows after the 60 seconds are up
     flush_time = time.time() + 25
@@ -54,7 +66,7 @@ def kafkaStream():
     }
     producer.send("drone_telemetry", flush_data)
 
-    # Flush and closeo the producer
+    # Flush and close the producer
     producer.flush()
     producer.close()
 
@@ -64,11 +76,6 @@ drone.connect()
 ##############################
 # Spark Structured Streaming #
 ##############################
-
-now = datetime.now()
-timestamp = now.strftime("%Y-%m-%d_%H%M%S") # Format the date to remove colons to avoid issues in the filename
-
-batch_id = f'batch_{timestamp}' # Store each run in its own folder
 
 spark = ( SparkSession.builder
          .appName("DroneTelemetry")
