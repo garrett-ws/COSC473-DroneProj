@@ -52,7 +52,7 @@ def kafkaStream():
             producer.send("drone_telemetry", data)
             writer.writerow(data)
             time.sleep(0.5)
-    # FIXME removing the flush only gives 4 windows now, retesting w/ flush
+    
     flush_time = time.time() + 25
     flush_data = {
         "timestamp": flush_time,
@@ -138,6 +138,7 @@ while query.isActive:
     progress = query.lastProgress
     status = query.status
 
+    # If the query does not have any more data to write then end the query after checking twice
     if progress and not status["isDataAvailable"] and progress["numInputRows"] == 0:
         empty_checks += 1
 
