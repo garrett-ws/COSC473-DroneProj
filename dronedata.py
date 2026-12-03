@@ -14,13 +14,18 @@ from pyspark.sql.types import StructType, StructField, DoubleType
 import pandas as pd
 import glob
 import matplotlib.pyplot as plt
+from pathlib import Path
 
 load_dotenv()
 
+# Use the current time to create a timestamp to uniquely identify each drone flight
 now = datetime.now()
 timestamp = now.strftime("%Y-%m-%d_%H%M%S") # Format the date to remove colons to avoid issues in the filename
 
 batch_id = f'batch_{timestamp}' # Store each run in its own sub-folder
+file_save_path = f'spark_output/{batch_id}/drone_data' # Graphs and CSVs we create and upload to AWS
+# Create the folder now so that the graphs don't error
+os.makedirs(file_save_path, exist_ok=True)
 
 ##############################
 #       Kafka Producer       #
@@ -35,7 +40,7 @@ def kafkaStream():
 
     fields = ["timestamp", "height", "roll", "pitch", "yaw", "battery"]
 
-    with open(f"spark_output/{batch_id}/full_data.csv", "w", newline="") as f:
+    with open(f"{file_save_path}/full_data.csv", "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
 
@@ -52,7 +57,8 @@ def kafkaStream():
             producer.send("drone_telemetry", data)
             writer.writerow(data)
             time.sleep(0.5)
-    
+
+    # Flush any remaining windows after the 60 seconds are up so that data isn't truncated
     flush_time = time.time() + 25
     flush_data = {
         "timestamp": flush_time,
@@ -169,8 +175,7 @@ plt.title("Average Drone Height per 10-Second Window")
 plt.xlabel("Time")
 plt.ylabel("Height (cm)")
 plt.grid(True)
-plt.savefig(f"spark_output/{batch_id}/drone_avg_height.png", dpi=300, bbox_inches="tight")
-plt.show()
+plt.savefig(f"{file_save_path}/drone_avg_height.png", dpi=300, bbox_inches="tight")
 
 # Plot average roll
 plt.figure(figsize=(10,5))
@@ -179,8 +184,7 @@ plt.title("Average Drone Roll per 10-Second Window")
 plt.xlabel("Time")
 plt.ylabel("Roll (Deg)")
 plt.grid(True)
-plt.savefig(f"spark_output/{batch_id}/drone_avg_roll.png", dpi=300, bbox_inches="tight")
-plt.show()
+plt.savefig(f"{file_save_path}/drone_avg_roll.png", dpi=300, bbox_inches="tight")
 
 # Plot average pitch
 plt.figure(figsize=(10,5))
@@ -189,8 +193,7 @@ plt.title("Average Drone Pitch per 10-Second Window")
 plt.xlabel("Time")
 plt.ylabel("Pitch (Deg)")
 plt.grid(True)
-plt.savefig(f"spark_output/{batch_id}/drone_avg_pitch.png", dpi=300, bbox_inches="tight")
-plt.show()
+plt.savefig(f"{file_save_path}/drone_avg_pitch.png", dpi=300, bbox_inches="tight")
 
 # Plot average yaw
 plt.figure(figsize=(10,5))
@@ -199,8 +202,7 @@ plt.title("Average Drone Yaw per 10-Second Window")
 plt.xlabel("Time")
 plt.ylabel("Yaw (Deg)")
 plt.grid(True)
-plt.savefig(f"spark_output/{batch_id}/drone_avg_yaw.png", dpi=300, bbox_inches="tight")
-plt.show()
+plt.savefig(f"{file_save_path}/drone_avg_yaw.png", dpi=300, bbox_inches="tight")
 
 # Plot average battery
 plt.figure(figsize=(10,5))
@@ -209,7 +211,31 @@ plt.title("Average Drone Battery per 10-Second Window")
 plt.xlabel("Time")
 plt.ylabel("Battery (%)")
 plt.grid(True)
-plt.savefig(f"spark_output/{batch_id}/drone_avg_battery.png", dpi=300, bbox_inches="tight")
-plt.show()
+plt.savefig(f"{file_save_path}/drone_avg_battery.png", dpi=300, bbox_inches="tight")
+
+##############################
+#      AWS Data Upload       #
+##############################
+
+# Write the concatanated csv files to a single csv
+df.to_csv(f'{file_save_path}/drone_avg_data_{timestamp}.csv', index=False)
+
+# Create list of files to upload (only the .csv and .png files)
+script_dir = Path(__file__).resolve().parent
+aws_upload_folder = script_dir/file_save_path
+
+files_to_upload = [
+    f for f in aws_upload_folder.iterdir()
+    if f.is_file()
+]
+
+# Upload the csv files and graphs to AWS
+s3_client = boto3.client('s3')
+
+for file in files_to_upload:
+    filename = file.name
+    awspath = f'drone_avg_data_{timestamp}/{filename}'
+    s3_client.upload_file(file, os.environ["AWS_BUCKET"], awspath)
+    print(f"Uploaded {filename}")
 
 drone.disconnect()
