@@ -52,24 +52,19 @@ def kafkaStream():
             producer.send("drone_telemetry", data)
             writer.writerow(data)
             time.sleep(0.5)
-    producer.close
-#FIXME temp remove to debug 
-"""
-    # Push any remaining windows after the 60 seconds are up
+    # FIXME removing the flush only gives 4 windows now, retesting w/ flush
     flush_time = time.time() + 25
     flush_data = {
         "timestamp": flush_time,
-        "height": drone.get_height(),
-        "roll": drone.get_angle_x(),
-        "pitch": drone.get_angle_y(),
-        "yaw": drone.get_angle_z(),
-        "battery": drone.get_battery()
+        "height": None,
+        "roll": None,
+        "pitch": None,
+        "yaw": None,
+        "battery": None
     }
     producer.send("drone_telemetry", flush_data)
-
-    # Flush and close the producer
-    producer.flush()"""
-# producer.close()
+    producer.flush()
+    producer.close()
 
 drone = Drone()
 drone.connect()
@@ -121,7 +116,6 @@ agg_df = (telemetry_df
                   "avg_battery")
 )
 
-
 agg_df = agg_df.withColumn("partition_time", col("start_time")) # Add a partition_time col
 
 query = (agg_df.writeStream
@@ -130,39 +124,30 @@ query = (agg_df.writeStream
          .option("header", "true")
          .partitionBy("partition_time")
          .option("path", f"spark_output/{batch_id}")
-         .option("checkpointLocation", f"checkpoint_dir/{batch_id}")
-         .start())
-
-# FIXME debug df/query to see if all 120 readings are being captured or if a flush is needed
-debug_df = (telemetry_df
-          .withColumn("timestamp", col("timestamp").cast("timestamp"))
-          .withColumn("win", window(col("timestamp"), "10 seconds"))
-          .select(col("win.start").alias("start_time"),
-                  col("win.end").alias("end_time"),
-                  "height",
-                  "roll",
-                  "pitch",
-                  "yaw",
-                  "battery")
-)
-
-debug_df = debug_df.withColumn("partition_time", col("start_time")) # Add a partition_time col
-
-debug_query = (debug_df.writeStream
-         .outputMode("append")
-         .format("csv")
-         .option("header", "true")
-         .partitionBy("partition_time")
-         .option("path", f"spark_output/{batch_id}/debug")
-         .option("checkpointLocation", f"checkpoint_dir/{batch_id}/debug")
+         .option("checkpointLocation", f"checkpoint_dir/{batch_id}")         
          .start())
 
 # Start the Kafka stream
 producer_thread = threading.Thread(target=kafkaStream, daemon=True)
 producer_thread.start()
+producer_thread.join()
 
-time.sleep(75) # Give some extra time so that the query doesn't stop early
-query.stop()
+# Ensure the query finished writing the data before stopping it
+empty_checks = 0
+while query.isActive:
+    progress = query.lastProgress
+    status = query.status
+
+    if progress and not status["isDataAvailable"] and progress["numInputRows"] == 0:
+        empty_checks += 1
+
+        if empty_checks >= 2:
+            query.stop()
+            break
+    else:
+        empty_checks = 0
+        
+    time.sleep(2)
 
 ##############################
 #     Data Visualization     #
@@ -175,22 +160,6 @@ df = pd.concat([pd.read_csv(f) for f in files]).sort_values("start_time")
 # Convert timestamps to datetime
 df['start_time'] = pd.to_datetime(df['start_time'])
 df['start_time'] = df['start_time'].dt.tz_localize(None)
-
-
-# FIXME write the debug stream/query to a pandas df -> csv to see if all 120 readings are being captured
-debug_files = glob.glob(f"spark_output/{batch_id}/debug/partition_time*/**/*.csv", recursive=True)
-debug_pd_df = pd.concat([pd.read_csv(f) for f in debug_files]).sort_values("start_time")
-debug_pd_df['start_time'] = pd.to_datetime(debug_pd_df['start_time'])
-debug_pd_df['start_time'] = debug_pd_df['start_time'].dt.tz_localize(None)
-debug_pd_df.to_csv(f"spark_output/{batch_id}/pandas_df.csv", index=False)
-
-# FIXME debug statements, remove when done
-print(df.dtypes)
-print(df.head(10))
-print(df.describe())
-print("Columns:", df.columns.tolist())
-print("Dtypes:\n", df.dtypes)
-print("Sample row:\n", df.iloc[0])
 
 # Plot average height
 plt.figure(figsize=(10,5))
