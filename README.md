@@ -35,3 +35,5 @@ This program will collect data from a CoDrone EDU drone will it is flying. The d
 At the same time that Kafka is sending data to Spark, it is also writes all data collected to a .csv file to collect the data on the entire run.
 
 The graphs, a concatenated .csv of of the averages (from the Spark Windows), and a .csv showing all data points collected are uploaded into an S3 bucket.
+
+![Graphs of drone sensor data averages](assets/drone_data_combined.jpg)
